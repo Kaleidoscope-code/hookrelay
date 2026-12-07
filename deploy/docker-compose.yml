@@ -1,3 +1,5 @@
+name: hookrelay
+
 networks:
   internal:
     driver: bridge
@@ -10,12 +12,12 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root1234}
       MYSQL_DATABASE: hookrelay
     ports:
-      - "3307:3306"
+      - "${HOOKRELAY_MYSQL_PORT:-13307}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ../migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-root1234}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root1234}"]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -24,7 +26,7 @@ services:
     image: redis:7-alpine
     networks: [internal]
     ports:
-      - "6380:6379"
+      - "${HOOKRELAY_REDIS_PORT:-16380}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -53,13 +55,14 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
     volumes:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
-      interval: 10s
-      timeout: 5s
+      interval: 15s
+      timeout: 10s
       retries: 10
 
   kafka-ui:
@@ -76,6 +79,7 @@ services:
         condition: service_healthy
 
   mock-receiver:
+    image: hookrelay:local
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -85,9 +89,8 @@ services:
       - "8099:8099"
 
   hookrelay:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
+    image: hookrelay:local
+    restart: on-failure:5
     networks: [internal]
     entrypoint: ["/app/hookrelay"]
     environment:

@@ -63,8 +63,9 @@ func TestRealMySQLAndRedisFullFlow(t *testing.T) {
 	var queue mq.TaskQueue
 	kafkaBrokers := os.Getenv("HOOKRELAY_TEST_KAFKA_BROKERS")
 	if kafkaBrokers != "" {
-		topic := fmt.Sprintf("hookrelay.realtest.%d", time.Now().UnixNano())
-		queue = mq.NewKafkaTaskQueue(strings.Split(kafkaBrokers, ","), topic, "hookrelay-realtest-grp", discard)
+		nowNano := time.Now().UnixNano()
+		topic := fmt.Sprintf("hookrelay.realtest.%d", nowNano)
+		queue = mq.NewKafkaTaskQueue(strings.Split(kafkaBrokers, ","), topic, fmt.Sprintf("hookrelay-realtest-grp-%d", nowNano), discard)
 	} else {
 		queue = mq.NewChannelTaskQueue(512)
 	}

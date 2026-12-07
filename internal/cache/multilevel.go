@@ -85,8 +85,30 @@ func (c *EndpointCache) GetEndpoints(
 		}
 	}
 
-	// 3. Coalesce concurrent misses via singleflight before querying DB.
+	// 3. Coalesce concurrent misses via singleflight before querying DB (with double-check inside flight).
 	res, err, _ := c.sf.Do(fmt.Sprintf("app-%d", appID), func() (any, error) {
+		c.mu.RLock()
+		recheck, ok := c.l1[appID]
+		c.mu.RUnlock()
+		if ok && time.Now().Before(recheck.expiresAt) {
+			if c.metrics != nil {
+				c.metrics.CacheL1Hits.Add(1)
+			}
+			return recheck.endpoints, nil
+		}
+		if c.rdb != nil {
+			if raw, rErr := c.rdb.Get(ctx, redisEndpointKey(appID)).Result(); rErr == nil {
+				var eps []model.Endpoint
+				if uErr := json.Unmarshal([]byte(raw), &eps); uErr == nil {
+					if c.metrics != nil {
+						c.metrics.CacheL2Hits.Add(1)
+					}
+					c.setL1(appID, eps)
+					return eps, nil
+				}
+			}
+		}
+
 		if c.metrics != nil {
 			c.metrics.CacheDBLoads.Add(1)
 		}

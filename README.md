@@ -28,7 +28,7 @@ flowchart LR
    - 在同一个数据库事务内写入 `events` 与按匹配订阅端拆分的 `delivery_task_records`（联合唯一索引 `(app_id, event_id, endpoint_id)`，分配稳定 `task_id`）。
    - `202 Accepted` 严格表示匹配任务已全部持久化；即使队列故障导致部分扇出中断或进程重启，后台租约扫描器（`RunLeaseSweeper`）自动补发，重复接入幂等返回原有 `task_ids`。
 2. **持久化交接后确认（绝不早提交、绝不静默丢任务）**
-   - **Kafka 连续分区位点追踪器（`PartitionOffsetTracker`）**：并发 Worker 乱序完成时仅按分区连续推进提交位点，且 Worker 仅在 `SUCCEEDED` / `RETRY_WAIT` / `DEAD+DLQ` 持久落库成功后才调用 `Ack()`；死信写失败不 `Ack`。
+   - **Kafka 连续分区位点追踪器（`PartitionOffsetTracker`）与冷启动 Topic 就绪保障**：启动消费前显式 `EnsureTopic` 创建 3 分区并等待 Leader 就绪且开启 `WatchPartitionChanges`；并发 Worker 乱序完成时仅按分区连续推进提交位点，且 Worker 仅在 `SUCCEEDED` / `RETRY_WAIT` / `DEAD+DLQ` 持久落库成功后才调用 `Ack()`；死信写失败不 `Ack`。
    - **非破坏性租约延迟队列（`claimDueLeaseLua`）**：Lua 脚本将到期任务分值延后为 `now + lease` 而非先删后发，只有成功回流到投递队列后才执行 `ZREM Ack`；DB 租约扫描器作为最终兜底。
    - HTTP 响应超时触发重试时，持续携带相同 `X-Hook-Task-ID` 与 `X-Hook-Event-ID` 供接收方去重。
 3. **按 Endpoint 隔离：信号量 Bulkhead + 出口限流 + 三态熔断**
@@ -51,9 +51,10 @@ GOWORK=off go vet ./... && make build
 # 2. CI / 单元测试全量竞态检测与覆盖率
 GOWORK=off go test -race -count=1 -coverpkg=./internal/...,./pkg/... ./...
 
-# 3. 真实 MySQL 8.4 + 真实 Redis (+ 可选真实 Kafka) 集成竞态测试
+# 3. 真实 MySQL 8.4 + 真实 Redis + 真实 Apache Kafka 4.0 KRaft 集成竞态测试
 GOWORK=off HOOKRELAY_TEST_MYSQL_DSN="root:<PASS>@tcp(127.0.0.1:3306)/hookrelay_test?charset=utf8mb4&parseTime=True&loc=Local" \
   HOOKRELAY_TEST_REDIS_ADDR="127.0.0.1:6379" \
+  HOOKRELAY_TEST_KAFKA_BROKERS="127.0.0.1:9093" \
   go test -race -v -count=1 -run TestRealMySQLAndRedisFullFlow ./internal/dispatcher
 
 # 4. 真实 MySQL 8.4 4 路拆解基准（隔离连接复用 vs 异步批写贡献）并导出 pprof
@@ -63,7 +64,8 @@ GOWORK=off HOOKRELAY_TEST_MYSQL_DSN="root:<PASS>@tcp(127.0.0.1:3306)/hookrelay_t
 make bench-isolation
 ```
 
-- **真实 MySQL 8.4.10 InnoDB + 真实 Redis 实测**：`TestRealMySQLAndRedisFullFlow` 全量 `-race` 通过（覆盖多级真实 Redis 缓存、MySQL 事务双端扇出、Redis Lua 出口限流与延迟重试、MySQL 死信入库与一键重放、零审计日志丢失）。
+- **真实 MySQL 8.4.10 InnoDB + 真实 Redis 7 + 真实 Apache Kafka 4.0.0 KRaft 实测**：`TestRealMySQLAndRedisFullFlow` 全量 `-race` 通过（`1.11s`，覆盖多级真实 Redis 缓存、MySQL 事务双端扇出、真实 Kafka 4.0 分发与连续位点确认、Redis Lua 出口限流与延迟重试、MySQL 死信入库与一键重放、零审计日志丢失）。
+- **Docker Compose 全栈冷启动联调实测**（5 容器：MySQL 8.4 + Redis 7 + Apache Kafka 4.0.0 KRaft + `hookrelay` + `mock-receiver`）：创建应用与通配订阅 → 注入下游 100% 故障经真实 Redis Lua + Kafka 4.0 重试落入 MySQL 死信 → 恢复下游一键 DLQ 重放成功（`verified_ok=4, sig_failed=0`），消费组 `hookrelay-dispatcher` 3 分区全部接管且 `LAG = 0`。
 - **真实 MySQL 8.4.10 InnoDB 4 路拆解基准实测**（32 Workers + 1ms 下游 + 1,000 次签名投递，全部 `1000/1000` 成功）：
 
 | 模式 | 耗时 | 吞吐 | 总内存分配 | DB 写入次数 | 相对 V1 |

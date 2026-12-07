@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -44,7 +47,93 @@ type partOff struct {
 	offset    int64
 }
 
+// EnsureTopic explicitly creates the Kafka topic (if absent) and waits until every partition has an elected leader.
+// Calling this before kafka.NewReader prevents segmentio/kafka-go from joining a consumer group with 0 partitions
+// during cold-start auto-topic-creation races on Kafka 3.x/4.0 KRaft brokers.
+func EnsureTopic(ctx context.Context, brokers []string, topic string, numPartitions, replicationFactor int) error {
+	if len(brokers) == 0 || topic == "" {
+		return nil
+	}
+	if numPartitions <= 0 {
+		numPartitions = 3
+	}
+	if replicationFactor <= 0 {
+		replicationFactor = 1
+	}
+
+	client := &kafka.Client{
+		Addr:    kafka.TCP(brokers...),
+		Timeout: 5 * time.Second,
+	}
+
+	createReq := &kafka.CreateTopicsRequest{
+		Topics: []kafka.TopicConfig{{
+			Topic:             topic,
+			NumPartitions:     numPartitions,
+			ReplicationFactor: replicationFactor,
+		}},
+	}
+	resp, err := client.CreateTopics(ctx, createReq)
+	if err == nil && resp != nil {
+		if topicErr := resp.Errors[topic]; topicErr != nil && !errors.Is(topicErr, kafka.TopicAlreadyExists) {
+			if errors.Is(topicErr, kafka.NotController) {
+				if meta, mErr := client.Metadata(ctx, &kafka.MetadataRequest{}); mErr == nil && meta.Controller.Host != "" {
+					createReq.Addr = kafka.TCP(net.JoinHostPort(meta.Controller.Host, strconv.Itoa(meta.Controller.Port)))
+					resp, err = client.CreateTopics(ctx, createReq)
+					if err == nil && resp != nil {
+						topicErr = resp.Errors[topic]
+					}
+				}
+			}
+			if topicErr != nil && !errors.Is(topicErr, kafka.TopicAlreadyExists) {
+				err = topicErr
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("ensure kafka topic %s: %w", topic, err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		meta, mErr := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{topic}})
+		if mErr == nil && meta != nil {
+			for _, t := range meta.Topics {
+				if t.Name == topic && t.Error == nil && len(t.Partitions) > 0 {
+					ready := true
+					for _, p := range t.Partitions {
+						if p.Error != nil || p.Leader.ID < 0 {
+							ready = false
+							break
+						}
+					}
+					if ready {
+						return nil
+					}
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			if mErr != nil {
+				return fmt.Errorf("wait kafka topic %s metadata: %w", topic, mErr)
+			}
+			return fmt.Errorf("wait kafka topic %s partitions ready: timed out", topic)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func NewKafkaTaskQueue(brokers []string, topic, groupID string, log *slog.Logger) *KafkaTaskQueue {
+	initCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	if err := EnsureTopic(initCtx, brokers, topic, 3, 1); err != nil && log != nil {
+		log.Warn("kafka topic bootstrap warning (reader will keep watching partition changes)", "topic", topic, "err", err)
+	}
+	cancel()
+
 	return &KafkaTaskQueue{
 		topic:   topic,
 		log:     log,
@@ -60,12 +149,16 @@ func NewKafkaTaskQueue(brokers []string, topic, groupID string, log *slog.Logger
 			WriteTimeout:           5 * time.Second,
 		},
 		reader: kafka.NewReader(kafka.ReaderConfig{
-			Brokers:        brokers,
-			Topic:          topic,
-			GroupID:        groupID,
-			MinBytes:       1,
-			MaxBytes:       10e6,
-			CommitInterval: 0, // explicit contiguous commit only
+			Brokers:                brokers,
+			Topic:                  topic,
+			GroupID:                groupID,
+			MinBytes:               1,
+			MaxBytes:               10e6,
+			MaxWait:                250 * time.Millisecond,
+			StartOffset:            kafka.FirstOffset,
+			CommitInterval:         0, // explicit contiguous commit only
+			WatchPartitionChanges:  true,
+			PartitionWatchInterval: 2 * time.Second,
 		}),
 	}
 }
