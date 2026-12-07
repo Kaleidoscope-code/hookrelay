@@ -1,0 +1,48 @@
+app:
+  http_addr: ":8090"
+  log_level: "info"
+  log_json: true
+  enable_pprof: true
+  shutdown_grace_period: 10s
+
+db:
+  driver: "mysql"
+  dsn: "root:root1234@tcp(127.0.0.1:3306)/hookrelay?charset=utf8mb4&parseTime=True&loc=Local"
+  max_open_conns: 50
+  max_idle_conns: 15
+  conn_max_lifetime: 30m
+
+redis:
+  enabled: true
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 1
+  l1_ttl: 5s
+  l2_ttl: 2m
+
+kafka:
+  enabled: true
+  brokers:
+    - "127.0.0.1:9092"
+  topic: "hookrelay.deliveries"
+  group_id: "hookrelay-dispatcher"
+
+dispatcher:
+  workers: 32
+  queue_buffer: 4096
+  default_timeout: 3s
+  base_retry_delay: 2s
+  max_retry_delay: 60s
+  max_retries: 4
+  delay_poll_interval: 250ms
+  max_idle_conns: 256
+  max_idle_conns_per_host: 64
+
+breaker:
+  failure_threshold: 5
+  open_timeout: 15s
+
+batcher:
+  buffer_size: 4096
+  batch_size: 100
+  flush_interval: 150ms

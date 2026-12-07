@@ -1,0 +1,56 @@
+openapi: 3.0.3
+info:
+  title: HookRelay Reliable Webhook Delivery API
+  version: 2.0.0
+  description: Transactional event+task ingestion, contiguous Kafka offset commit, lease-based retry queue, per-endpoint bulkhead & circuit breaker, SSRF defense, and tenant-isolated DLQ replay.
+servers:
+  - url: http://127.0.0.1:8090
+paths:
+  /api/v1/apps:
+    post:
+      summary: Create tenant application (Admin X-Admin-Token required; returns raw API key once)
+      responses: { "201": { description: Created } }
+    get:
+      summary: List tenant applications with masked API keys (Admin X-Admin-Token required)
+      responses: { "200": { description: Masked app list } }
+  /api/v1/stats:
+    get:
+      summary: Global runtime metrics and per-endpoint breaker states (Admin X-Admin-Token required)
+      responses: { "200": { description: Stats snapshot } }
+  /api/v1/endpoints:
+    post:
+      summary: Register webhook endpoint for authenticated tenant (SSRF-validated; returns secret once)
+      responses: { "201": { description: Endpoint created } }
+    get:
+      summary: List authenticated tenant endpoints with masked signing secrets
+      responses: { "200": { description: Endpoint list } }
+  /api/v1/endpoints/{id}/rotate-secret:
+    post:
+      summary: Zero-downtime dual-secret rotation with grace window
+      responses: { "200": { description: New secret issued } }
+  /api/v1/events:
+    post:
+      summary: Atomically persist inbound event and matched per-endpoint delivery tasks (returns 202 + stable task_ids)
+      responses:
+        "202": { description: Event and tasks durably persisted }
+        "200": { description: Idempotent duplicate returning existing task_ids }
+  /api/v1/tasks/{task_id}:
+    get:
+      summary: Inspect durable delivery task state by stable task_id (tenant-isolated)
+      responses: { "200": { description: Task record } }
+  /api/v1/dlq:
+    get:
+      summary: List tenant dead letters
+      responses: { "200": { description: Dead letter list } }
+  /api/v1/dlq/{task_id}/replay:
+    post:
+      summary: Replay single tenant dead letter back into durable dispatch pipeline
+      responses: { "202": { description: Queued for replay } }
+  /api/v1/dlq/replay-batch:
+    post:
+      summary: Batch replay tenant dead letters (optionally filtered by endpoint_id)
+      responses: { "202": { description: Batch replayed } }
+  /api/v1/deliveries:
+    get:
+      summary: List recent audit delivery attempts for authenticated tenant
+      responses: { "200": { description: Attempt list } }
