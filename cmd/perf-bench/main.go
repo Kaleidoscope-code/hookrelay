@@ -44,6 +44,8 @@ type benchResult struct {
 // 2. Healthy vs Slow downstream isolation benchmark comparing shared workers WITHOUT vs WITH per-endpoint bulkhead cap.
 func main() {
 	mode := flag.String("mode", "all", "benchmark mode: decompose | isolation | all")
+	driver := flag.String("driver", "sqlite", "db driver: mysql | sqlite")
+	dsn := flag.String("dsn", "", "database DSN (required for mysql)")
 	tasks := flag.Int("tasks", 1000, "number of deliveries per decomposed run")
 	workers := flag.Int("workers", 32, "worker pool concurrency")
 	downstreamMs := flag.Int("downstream-ms", 1, "simulated downstream handler latency (ms)")
@@ -55,14 +57,14 @@ func main() {
 	}
 
 	if *mode == "decompose" || *mode == "all" {
-		runDecomposedBenchmark(*tasks, *workers, *downstreamMs, *profileDir)
+		runDecomposedBenchmark(*driver, *dsn, *tasks, *workers, *downstreamMs, *profileDir)
 	}
 	if *mode == "isolation" || *mode == "all" {
 		runIsolationBenchmark()
 	}
 }
 
-func runDecomposedBenchmark(tasks, workers, downstreamMs int, profileDir string) {
+func runDecomposedBenchmark(driver, dsn string, tasks, workers, downstreamMs int, profileDir string) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		if downstreamMs > 0 {
@@ -72,12 +74,12 @@ func runDecomposedBenchmark(tasks, workers, downstreamMs int, profileDir string)
 	}))
 	defer target.Close()
 
-	v1 := runPass("V1-Baseline   (NoKeepAlive + SingleInsert)", true, true, tasks, workers, target.URL, profileDir, "v1")
-	v15a := runPass("V1.5a-ConnPool (KeepAlive   + SingleInsert)", false, true, tasks, workers, target.URL, "", "v15a")
-	v15b := runPass("V1.5b-BatchLog (NoKeepAlive + BatchInsert )", true, false, tasks, workers, target.URL, "", "v15b")
-	v2 := runPass("V2-Optimized  (KeepAlive   + BatchInsert )", false, false, tasks, workers, target.URL, profileDir, "v2")
+	v1 := runPass("V1-Baseline   (NoKeepAlive + SingleInsert)", driver, dsn, true, true, tasks, workers, target.URL, profileDir, "v1")
+	v15a := runPass("V1.5a-ConnPool (KeepAlive   + SingleInsert)", driver, dsn, false, true, tasks, workers, target.URL, "", "v15a")
+	v15b := runPass("V1.5b-BatchLog (NoKeepAlive + BatchInsert )", driver, dsn, true, false, tasks, workers, target.URL, "", "v15b")
+	v2 := runPass("V2-Optimized  (KeepAlive   + BatchInsert )", driver, dsn, false, false, tasks, workers, target.URL, profileDir, "v2")
 
-	fmt.Println("\n================ HookRelay 4-Way Decomposed Benchmark ================")
+	fmt.Printf("\n================ HookRelay 4-Way Decomposed Benchmark (%s) ================\n", driver)
 	fmt.Printf("Tasks=%d | Workers=%d | Downstream=%dms\n\n", tasks, workers, downstreamMs)
 	for _, r := range []benchResult{v1, v15a, v15b, v2} {
 		fmt.Printf("%-44s | %6v | %8.1f/s | %6d KB | %4d DB ops | OK %d/%d\n",
@@ -89,13 +91,21 @@ func runDecomposedBenchmark(tasks, workers, downstreamMs int, profileDir string)
 		v2.ThroughputPerS/v1.ThroughputPerS, float64(v1.TotalAllocKB)/float64(maxU64(v2.TotalAllocKB, 1)))
 }
 
-func runPass(label string, disableKeepAlive, syncSingleInsert bool, totalTasks, workers int, targetURL, profileDir, tag string) benchResult {
-	dbPath := filepath.Join(os.TempDir(), fmt.Sprintf("hookrelay_bench_%s_%d.db", tag, time.Now().UnixNano()))
-	defer os.Remove(dbPath)
+func runPass(label, driver, dsn string, disableKeepAlive, syncSingleInsert bool, totalTasks, workers int, targetURL, profileDir, tag string) benchResult {
+	dbCfg := config.DBConfig{Driver: driver, DSN: dsn, MaxOpenConns: 50, MaxIdleConns: 15, ConnMaxLifetime: 5 * time.Minute}
+	if driver == "sqlite" || dsn == "" {
+		dbPath := filepath.Join(os.TempDir(), fmt.Sprintf("hookrelay_bench_%s_%d.db", tag, time.Now().UnixNano()))
+		defer os.Remove(dbPath)
+		dbCfg.Driver = "sqlite"
+		dbCfg.DSN = dbPath
+	}
 
-	store, err := repo.Open(config.DBConfig{Driver: "sqlite", DSN: dbPath})
+	store, err := repo.Open(dbCfg)
 	if err != nil {
 		panic(err)
+	}
+	if dbCfg.Driver == "mysql" {
+		_ = store.DB().Exec("TRUNCATE TABLE delivery_attempts").Error
 	}
 
 	reg := metrics.New()

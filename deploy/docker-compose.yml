@@ -4,43 +4,76 @@ networks:
 
 services:
   mysql:
-    image: mysql:8.0
+    image: mysql:8.4
     networks: [internal]
     environment:
-      MYSQL_ROOT_PASSWORD: root1234
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root1234}
       MYSQL_DATABASE: hookrelay
+    ports:
+      - "3307:3306"
     volumes:
+      - mysql_data:/var/lib/mysql
       - ../migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot1234"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-root1234}"]
       interval: 5s
       timeout: 5s
-      retries: 12
+      retries: 15
 
   redis:
     image: redis:7-alpine
     networks: [internal]
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  # Enterprise standard: ZooKeeper-less Apache Kafka 4.0 KRaft mode with dual listeners & healthcheck.
   kafka:
-    image: apache/kafka:3.8.0
+    image: apache/kafka:4.0.0
     networks: [internal]
+    ports:
+      - "9093:29092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    networks: [internal]
+    profiles: ["ui"]
+    ports:
+      - "8086:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: hookrelay-kraft
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
 
   mock-receiver:
     build:
@@ -59,9 +92,9 @@ services:
     entrypoint: ["/app/hookrelay"]
     environment:
       HOOKRELAY_APP_HTTP_ADDR: ":8090"
-      HOOKRELAY_APP_ADMIN_TOKEN: "hookrelay-admin-secret-change-me"
+      HOOKRELAY_APP_ADMIN_TOKEN: "${HOOKRELAY_APP_ADMIN_TOKEN:-hookrelay-admin-secret-change-me}"
       HOOKRELAY_DB_DRIVER: mysql
-      HOOKRELAY_DB_DSN: "root:root1234@tcp(mysql:3306)/hookrelay?charset=utf8mb4&parseTime=True&loc=Local"
+      HOOKRELAY_DB_DSN: "root:${MYSQL_ROOT_PASSWORD:-root1234}@tcp(mysql:3306)/hookrelay?charset=utf8mb4&parseTime=True&loc=Local"
       HOOKRELAY_REDIS_ENABLED: "true"
       HOOKRELAY_REDIS_ADDR: "redis:6379"
       HOOKRELAY_KAFKA_ENABLED: "true"
@@ -75,4 +108,9 @@ services:
       redis:
         condition: service_healthy
       kafka:
-        condition: service_started
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+  redis_data:
+  kafka_data:
