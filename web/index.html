@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HookRelay 监控与死信重放看板</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f8fafc; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --accent:#38bdf8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); padding:24px; }
+    h1 { margin:0 0 6px; font-size:22px; }
+    .sub { color:var(--muted); margin-bottom:20px; font-size:14px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:20px; }
+    .card { background:var(--card); border-radius:10px; padding:16px; border:1px solid #334155; }
+    .metric-label { color:var(--muted); font-size:12px; text-transform:uppercase; }
+    .metric-val { font-size:24px; font-weight:700; margin-top:6px; color:var(--accent); }
+    .panel { background:var(--card); border-radius:10px; padding:16px; border:1px solid #334155; margin-bottom:16px; }
+    .panel h2 { margin:0 0 12px; font-size:16px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #334155; word-break:break-all; }
+    th { color:var(--muted); font-weight:600; }
+    .badge { padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; display:inline-block; }
+    .b-ok { background:#14532d; color:#86efac; }
+    .b-warn { background:#78350f; color:#fde68a; }
+    .b-err { background:#7f1d1d; color:#fca5a5; }
+    button { background:#0284c7; color:#fff; border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:12px; }
+    button:hover { background:#0369a1; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+    input { background:#0f172a; color:#fff; border:1px solid #475569; border-radius:6px; padding:7px 10px; font-size:13px; }
+  </style>
+</head>
+<body>
+  <h1>HookRelay — 高可靠异步 Webhook 投递监控看板</h1>
+  <div class="sub">严格按租户 X-API-Key 与 X-Admin-Token 鉴权 · 全文本节点安全渲染（防 XSS）</div>
+
+  <div class="panel">
+    <h2>凭据配置</h2>
+    <div class="row">
+      <input id="admin-token" type="password" placeholder="X-Admin-Token (查看全局指标)" style="min-width:260px" />
+      <input id="api-key" type="password" placeholder="X-API-Key (租户事件/DLQ/日志)" style="min-width:280px" />
+      <button id="btn-refresh">加载数据</button>
+    </div>
+  </div>
+
+  <div class="grid" id="metrics-grid"></div>
+
+  <div class="panel">
+    <h2>发送测试事件 & 按 Task ID 查询状态</h2>
+    <div class="row">
+      <input id="event-type" value="order.paid" placeholder="event_type" />
+      <input id="event-payload" value='{"order_no":"ORD-1001","amount_cents":2900}' style="min-width:300px" />
+      <button id="btn-send">发送事件</button>
+      <input id="lookup-task-id" placeholder="输入 task_id 查询状态" style="min-width:220px" />
+      <button id="btn-lookup">查任务</button>
+    </div>
+    <div id="action-out" style="font-size:12px;color:#94a3b8;"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Endpoint 熔断器状态</h2>
+    <table>
+      <thead><tr><th>Endpoint ID</th><th>状态</th><th>连续失败</th><th>熔断恢复时间</th></tr></thead>
+      <tbody id="breakers-body"></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>死信队列（DLQ）<button id="btn-batch-replay">一键批量重放</button></h2>
+    <table>
+      <thead><tr><th>Task ID</th><th>Event ID</th><th>Endpoint URL</th><th>尝试次数</th><th>最后错误</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody id="dlq-body"></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>最近投递审计日志</h2>
+    <table>
+      <thead><tr><th>Task ID</th><th>Event ID</th><th>Endpoint</th><th>Attempt</th><th>状态</th><th>HTTP</th><th>耗时</th><th>错误</th></tr></thead>
+      <tbody id="deliveries-body"></tbody>
+    </table>
+  </div>
+
+<script>
+function tdText(text) {
+  const td = document.createElement('td');
+  td.textContent = text == null ? '' : String(text);
+  return td;
+}
+
+function tdBadge(text, cls) {
+  const td = document.createElement('td');
+  const span = document.createElement('span');
+  span.className = 'badge ' + cls;
+  span.textContent = text == null ? '' : String(text);
+  td.appendChild(span);
+  return td;
+}
+
+function setEmptyRow(tbody, cols, msg) {
+  tbody.replaceChildren();
+  const tr = document.createElement('tr');
+  const td = document.createElement('td');
+  td.colSpan = cols;
+  td.style.color = '#64748b';
+  td.textContent = msg;
+  tr.appendChild(td);
+  tbody.appendChild(tr);
+}
+
+function getHeaders(type) {
+  const h = {};
+  if (type === 'admin') {
+    const t = document.getElementById('admin-token').value.trim();
+    if (t) h['X-Admin-Token'] = t;
+  } else {
+    const k = document.getElementById('api-key').value.trim();
+    if (k) h['X-API-Key'] = k;
+  }
+  return h;
+}
+
+async function refreshAll() {
+  const adminTok = document.getElementById('admin-token').value.trim();
+  const apiKey = document.getElementById('api-key').value.trim();
+
+  if (adminTok) {
+    try {
+      const r = await fetch('/api/v1/stats', { headers: getHeaders('admin') });
+      if (r.ok) {
+        const statsRes = await r.json();
+        const s = statsRes.metrics || {};
+        const cards = [
+          ['Ingested', s.ingested_total || 0],
+          ['Delivered OK', s.delivered_success || 0],
+          ['Failed', s.delivered_failed || 0],
+          ['Retries', s.retry_scheduled || 0],
+          ['Circuit Open', s.circuit_rejected || 0],
+          ['Bulkhead Deferred', s.bulkhead_deferred || 0],
+          ['DLQ Total', s.dlq_total || 0],
+          ['Batch Dropped', s.batch_dropped_rows || 0],
+          ['L1 / L2 / DB', `${s.cache_l1_hits||0} / ${s.cache_l2_hits||0} / ${s.cache_db_loads||0}`],
+          ['Goroutines', s.goroutines || 0],
+        ];
+        const grid = document.getElementById('metrics-grid');
+        grid.replaceChildren();
+        for (const [label, val] of cards) {
+          const card = document.createElement('div');
+          card.className = 'card';
+          const l = document.createElement('div');
+          l.className = 'metric-label';
+          l.textContent = label;
+          const v = document.createElement('div');
+          v.className = 'metric-val';
+          v.textContent = String(val);
+          card.append(l, v);
+          grid.appendChild(card);
+        }
+
+        const bBody = document.getElementById('breakers-body');
+        const breakers = statsRes.breakers || [];
+        if (!breakers.length) {
+          setEmptyRow(bBody, 4, '暂无熔断记录');
+        } else {
+          bBody.replaceChildren();
+          for (const b of breakers) {
+            const tr = document.createElement('tr');
+            const cls = b.state === 'CLOSED' ? 'b-ok' : (b.state === 'OPEN' ? 'b-err' : 'b-warn');
+            tr.append(
+              tdText(b.endpoint_id),
+              tdBadge(b.state, cls),
+              tdText(b.consecutive_failures),
+              tdText(b.opened_until || '-')
+            );
+            bBody.appendChild(tr);
+          }
+        }
+      }
+    } catch (e) { console.error(e); }
+  }
+
+  if (apiKey) {
+    try {
+      const [dlqResp, delResp] = await Promise.all([
+        fetch('/api/v1/dlq?limit=20', { headers: getHeaders('tenant') }),
+        fetch('/api/v1/deliveries?limit=20', { headers: getHeaders('tenant') }),
+      ]);
+      if (dlqResp.ok) {
+        const dlqData = await dlqResp.json();
+        const dlqBody = document.getElementById('dlq-body');
+        const items = dlqData.items || [];
+        if (!items.length) {
+          setEmptyRow(dlqBody, 7, '当前租户死信队列为空');
+        } else {
+          dlqBody.replaceChildren();
+          for (const d of items) {
+            const tr = document.createElement('tr');
+            const cls = d.status === 'REPLAYED' ? 'b-ok' : 'b-err';
+            const opTd = document.createElement('td');
+            const btn = document.createElement('button');
+            btn.textContent = '重放';
+            btn.addEventListener('click', () => replayOne(d.task_id));
+            opTd.appendChild(btn);
+            tr.append(
+              tdText((d.task_id || '').slice(0, 14)),
+              tdText(d.event_id),
+              tdText(d.endpoint_url),
+              tdText(d.attempts),
+              tdText(d.last_error || '-'),
+              tdBadge(d.status, cls),
+              opTd
+            );
+            dlqBody.appendChild(tr);
+          }
+        }
+      }
+      if (delResp.ok) {
+        const delData = await delResp.json();
+        const delBody = document.getElementById('deliveries-body');
+        const items = delData.items || [];
+        if (!items.length) {
+          setEmptyRow(delBody, 8, '暂无投递日志');
+        } else {
+          delBody.replaceChildren();
+          for (const d of items) {
+            const tr = document.createElement('tr');
+            const cls = d.status === 'SUCCESS' ? 'b-ok' : (d.status === 'RETRYING' ? 'b-warn' : 'b-err');
+            tr.append(
+              tdText((d.task_id || '').slice(0, 14)),
+              tdText(d.event_id),
+              tdText(d.endpoint_url),
+              tdText(d.attempt),
+              tdBadge(d.status, cls),
+              tdText(d.http_status),
+              tdText((d.latency_ms || 0) + 'ms'),
+              tdText(d.error_msg || '-')
+            );
+            delBody.appendChild(tr);
+          }
+        }
+      }
+    } catch (e) { console.error(e); }
+  }
+}
+
+async function replayOne(taskID) {
+  const res = await fetch('/api/v1/dlq/' + encodeURIComponent(taskID) + '/replay', {
+    method: 'POST',
+    headers: getHeaders('tenant')
+  });
+  const data = await res.json();
+  document.getElementById('action-out').textContent = `Replay ${taskID}: HTTP ${res.status} ` + JSON.stringify(data);
+  refreshAll();
+}
+
+document.getElementById('btn-batch-replay').addEventListener('click', async () => {
+  const res = await fetch('/api/v1/dlq/replay-batch', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, getHeaders('tenant')),
+    body: JSON.stringify({ limit: 50 })
+  });
+  const data = await res.json();
+  document.getElementById('action-out').textContent = `Batch Replay: HTTP ${res.status} ` + JSON.stringify(data);
+  refreshAll();
+});
+
+document.getElementById('btn-send').addEventListener('click', async () => {
+  const type = document.getElementById('event-type').value.trim();
+  const payload = document.getElementById('event-payload').value.trim();
+  const eventID = 'evt-' + Date.now();
+  const res = await fetch('/api/v1/events', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, getHeaders('tenant')),
+    body: JSON.stringify({ event_id: eventID, event_type: type, payload: JSON.parse(payload) })
+  });
+  const data = await res.json();
+  document.getElementById('action-out').textContent = `Send Event: HTTP ${res.status} ` + JSON.stringify(data);
+  refreshAll();
+});
+
+document.getElementById('btn-lookup').addEventListener('click', async () => {
+  const tid = document.getElementById('lookup-task-id').value.trim();
+  if (!tid) return;
+  const res = await fetch('/api/v1/tasks/' + encodeURIComponent(tid), { headers: getHeaders('tenant') });
+  const data = await res.json();
+  document.getElementById('action-out').textContent = `Task ${tid}: HTTP ${res.status} ` + JSON.stringify(data);
+});
+
+document.getElementById('btn-refresh').addEventListener('click', refreshAll);
+setInterval(refreshAll, 3000);
+</script>
+</body>
+</html>
