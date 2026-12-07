@@ -12,7 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/kaleidoscope/hookrelay/pkg/hmacsig"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/hmacsig"
 )
 
 // mock-receiver is a controllable downstream webhook target that lets you inject latency,

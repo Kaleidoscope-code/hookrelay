@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kaleidoscope/hookrelay/internal/model"
-	"github.com/kaleidoscope/hookrelay/pkg/metrics"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/metrics"
 )
 
 type FlushFunc func(ctx context.Context, batch []model.DeliveryAttempt) error

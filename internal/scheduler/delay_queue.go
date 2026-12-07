@@ -11,7 +11,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/kaleidoscope/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
 )
 
 // ClaimedItem represents a leased due retry item that MUST be explicitly Ack'd ONLY AFTER

@@ -13,13 +13,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/kaleidoscope/hookrelay/internal/breaker"
-	"github.com/kaleidoscope/hookrelay/internal/cache"
-	"github.com/kaleidoscope/hookrelay/internal/model"
-	"github.com/kaleidoscope/hookrelay/internal/repo"
-	"github.com/kaleidoscope/hookrelay/pkg/metrics"
-	"github.com/kaleidoscope/hookrelay/pkg/netguard"
-	webui "github.com/kaleidoscope/hookrelay/web"
+	"github.com/Kaleidoscope-code/hookrelay/internal/breaker"
+	"github.com/Kaleidoscope-code/hookrelay/internal/cache"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/internal/repo"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/metrics"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/netguard"
+	webui "github.com/Kaleidoscope-code/hookrelay/web"
 )
 
 const ctxAppKey = "authed_app"

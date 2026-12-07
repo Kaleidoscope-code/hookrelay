@@ -17,15 +17,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kaleidoscope/hookrelay/internal/batcher"
-	"github.com/kaleidoscope/hookrelay/internal/breaker"
-	"github.com/kaleidoscope/hookrelay/internal/config"
-	"github.com/kaleidoscope/hookrelay/internal/dispatcher"
-	"github.com/kaleidoscope/hookrelay/internal/model"
-	"github.com/kaleidoscope/hookrelay/internal/mq"
-	"github.com/kaleidoscope/hookrelay/internal/repo"
-	"github.com/kaleidoscope/hookrelay/internal/scheduler"
-	"github.com/kaleidoscope/hookrelay/pkg/metrics"
+	"github.com/Kaleidoscope-code/hookrelay/internal/batcher"
+	"github.com/Kaleidoscope-code/hookrelay/internal/breaker"
+	"github.com/Kaleidoscope-code/hookrelay/internal/config"
+	"github.com/Kaleidoscope-code/hookrelay/internal/dispatcher"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/internal/mq"
+	"github.com/Kaleidoscope-code/hookrelay/internal/repo"
+	"github.com/Kaleidoscope-code/hookrelay/internal/scheduler"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/metrics"
 )
 
 type benchResult struct {

@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/kaleidoscope/hookrelay/internal/config"
-	"github.com/kaleidoscope/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/internal/config"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
 )
 
 type Store struct {

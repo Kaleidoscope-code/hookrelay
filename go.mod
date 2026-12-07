@@ -1,4 +1,4 @@
-module github.com/kaleidoscope/hookrelay
+module github.com/Kaleidoscope-code/hookrelay
 
 go 1.26.0
 

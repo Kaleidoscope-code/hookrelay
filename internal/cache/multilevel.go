@@ -11,8 +11,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/kaleidoscope/hookrelay/internal/model"
-	"github.com/kaleidoscope/hookrelay/pkg/metrics"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/metrics"
 )
 
 type l1Item struct {

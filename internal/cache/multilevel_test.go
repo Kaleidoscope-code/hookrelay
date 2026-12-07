@@ -11,8 +11,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
-	"github.com/kaleidoscope/hookrelay/internal/model"
-	"github.com/kaleidoscope/hookrelay/pkg/metrics"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/metrics"
 )
 
 func TestEndpointMultilevelCacheL1L2AndInvalidation(t *testing.T) {

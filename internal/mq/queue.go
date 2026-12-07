@@ -10,7 +10,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
-	"github.com/kaleidoscope/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
 )
 
 // Envelope wraps a DeliveryTask with an explicit Ack callback invoked ONLY AFTER the worker

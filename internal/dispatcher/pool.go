@@ -11,14 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kaleidoscope/hookrelay/internal/batcher"
-	"github.com/kaleidoscope/hookrelay/internal/breaker"
-	"github.com/kaleidoscope/hookrelay/internal/model"
-	"github.com/kaleidoscope/hookrelay/internal/mq"
-	"github.com/kaleidoscope/hookrelay/internal/scheduler"
-	"github.com/kaleidoscope/hookrelay/pkg/hmacsig"
-	"github.com/kaleidoscope/hookrelay/pkg/metrics"
-	"github.com/kaleidoscope/hookrelay/pkg/netguard"
+	"github.com/Kaleidoscope-code/hookrelay/internal/batcher"
+	"github.com/Kaleidoscope-code/hookrelay/internal/breaker"
+	"github.com/Kaleidoscope-code/hookrelay/internal/model"
+	"github.com/Kaleidoscope-code/hookrelay/internal/mq"
+	"github.com/Kaleidoscope-code/hookrelay/internal/scheduler"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/hmacsig"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/metrics"
+	"github.com/Kaleidoscope-code/hookrelay/pkg/netguard"
 )
 
 // TaskStore abstracts durable delivery task state transitions for clean unit/fault testing.
